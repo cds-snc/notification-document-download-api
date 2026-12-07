@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -134,6 +135,47 @@ def test_document_upload_returns_size_and_mime(
     assert response.json["document"]["mime_type"] == expected_mime
     assert response.json["document"]["file_size"] == expected_size
     assert response.json["document"]["file_extension"] == expected_extension
+
+
+def test_document_upload_accepts_small_and_large_geojson(client, store, scan_files_store):
+    store.put.return_value = {
+        "id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "encryption_key": bytes(32),
+    }
+
+    geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"padding": ""},
+                "geometry": {"type": "Point", "coordinates": [0, 0]},
+            }
+        ],
+    }
+
+    for size, expected_mime in ((1024, "application/json"), (92 * 1024, "text/plain")):
+        geojson["features"][0]["properties"]["padding"] = ""
+        initial_content = json.dumps(geojson, separators=(",", ":")).encode()
+        geojson["features"][0]["properties"]["padding"] = "x" * (size - len(initial_content))
+        content = json.dumps(geojson, separators=(",", ":")).encode()
+        assert len(content) == size
+
+        filename = "feature.geojson"
+        response = client.post(
+            "/services/12345678-1111-1111-1111-123456789012/documents",
+            content_type="multipart/form-data",
+            data={
+                "document": (io.BytesIO(content), filename),
+                "filename": filename,
+                "sending_method": "attach",
+            },
+        )
+
+        assert response.status_code == 201
+        assert response.json["document"]["mime_type"] == expected_mime
+        assert response.json["document"]["file_size"] == size
+        assert store.put.call_args.kwargs["mimetype"] == expected_mime
 
 
 @pytest.mark.parametrize("fixture_name", ["doc_sample.doc", "xls_sample.xls"])
